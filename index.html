@@ -1,0 +1,136 @@
+<!DOCTYPE html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>精臣 B21 標籤列印測試</title>
+<script src="https://unpkg.com/@mmote/niimbluelib/dist/umd/niimbluelib.min.js"></script>
+<style>
+*{box-sizing:border-box}body{font-family:"PingFang TC","Noto Sans TC",sans-serif;background:#F6EFE0;color:#142020;margin:0;padding:14px}
+main{max-width:640px;margin:auto}h1{color:#203733;font-size:22px;margin:6px 0}
+.card{background:#FFFDF6;border:2px solid #203733;border-radius:16px;padding:16px;margin:12px 0}
+label{display:block;font-weight:700;font-size:14px;margin:10px 0 4px}
+input,select{width:100%;padding:11px;border:1px solid #E3DCC8;border-radius:9px;font-size:16px;background:#fff}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+canvas{width:100%;border:2px dashed #203733;border-radius:8px;background:#fff}
+button{background:#203733;color:#F6EFE0;border:0;border-radius:99px;padding:14px 22px;font-size:16px;font-weight:700;cursor:pointer;margin:6px 6px 0 0}
+button:disabled{opacity:.4}button.red{background:#D93A2B}
+#log{background:#142020;color:#bfe3c8;border-radius:10px;padding:12px;font-size:12px;height:170px;width:100%;border:0}
+.dot{display:inline-block;width:12px;height:12px;border-radius:99px;background:#D93A2B;vertical-align:middle}
+.dot.on{background:#5E8C5A}.note{font-size:13px;color:#6B7A72;line-height:1.7}
+</style></head><body><main>
+<h1><span class="dot" id="dot"></span> 精臣 B21 標籤列印 v3.3</h1>
+<p class="note">用 Bluefy 開啟本頁（HTTPS），按連線選 B21。標籤內容改好後按列印，預覽即實際點陣。</p>
+<div class="card">
+<button id="connectBtn" onclick="connectPrinter()">連線 B21</button>
+<button id="printBtn" class="red" onclick="printLabel()" disabled>列印標籤</button>
+<button id="diagBtn" onclick="diagnose()" disabled>機器診斷（貼 Log 用）</button>
+<label>標籤尺寸</label><select id="size" onchange="draw()">
+<option value="384x240">50 × 30 mm（常用，印字寬 384）</option>
+<option value="320x240">40 × 30 mm</option>
+<option value="384x560">50 × 70 mm</option>
+<option value="384x120">50 × 15 mm</option>
+</select>
+<div class="row"><div><label>站別／客戶</label><input id="f1" value="三峽站 王小明" oninput="draw()"></div>
+<div><label>日期</label><input id="f2" oninput="draw()"></div></div>
+<div class="row"><div><label>品項</label><input id="f3" value="大羊奶 950g" oninput="draw()"></div>
+<div><label>數量</label><input id="f4" value="× 2" oninput="draw()"></div></div>
+<label>列印任務（B21_C2B 依函式庫對照表是 B1）</label><select id="taskSel">
+<option value="auto" selected>自動（依型號對照）</option><option value="B1">B1（B21_C2B 用這個）</option>
+<option value="B21_V1">B21_V1（一般 B21）</option><option value="B21_L2B">B21_L2B</option></select>
+<label>標籤類型</label><select id="labelType"><option value="1" selected>間隙標籤</option><option value="2">黑標</option><option value="3">連續紙</option><option value="5">透明</option></select>
+<label>濃度（1–5）</label><select id="density"><option>2</option><option selected>3</option><option>4</option><option>5</option></select>
+<label>份數</label><input id="qty" type="number" value="1" min="1" max="50">
+</div>
+<div class="card"><label>預覽</label><canvas id="cv" width="384" height="240"></canvas></div>
+<div class="card"><label>連線紀錄</label><textarea id="log" readonly></textarea>
+<button onclick="copyLog()">複製 Log</button><button onclick="document.getElementById('log').value=''">清除</button></div>
+</main>
+<script>
+let client=null;
+const logEl=document.getElementById('log');
+function log(t){logEl.value+=t+'\n';logEl.scrollTop=logEl.scrollHeight;}
+async function copyLog(){try{await navigator.clipboard.writeText(logEl.value);log('（Log 已複製）');}catch(e){logEl.select();document.execCommand('copy');log('（Log 已複製）');}}
+document.getElementById('f2').value=new Date().toISOString().slice(0,10).replaceAll('-','/');
+function draw(){
+ const [w,h]=document.getElementById('size').value.split('x').map(Number);
+ const cv=document.getElementById('cv');cv.width=w;cv.height=h;
+ const c=cv.getContext('2d');c.fillStyle='#fff';c.fillRect(0,0,w,h);c.fillStyle='#000';c.strokeStyle='#000';
+ c.lineWidth=4;c.strokeRect(4,4,w-8,h-8);
+ const f1=f1v(),f2=document.getElementById('f2').value,f3=document.getElementById('f3').value,f4=document.getElementById('f4').value;
+ const fit=(txt,maxW,start)=>{let fs=start;c.font='bold '+fs+'px sans-serif';while(c.measureText(txt).width>maxW&&fs>10){fs-=2;c.font='bold '+fs+'px sans-serif';}return fs;};
+ c.textAlign='left';fit(f1,w*0.52,h*0.17);c.fillText(f1,14,h*0.26);
+ c.textAlign='right';fit(f2,w*0.42,h*0.16);c.fillText(f2,w-14,h*0.26);
+ c.beginPath();c.moveTo(10,h*0.34);c.lineTo(w-10,h*0.34);c.lineWidth=3;c.stroke();
+ c.textAlign='left';fit(f3,w-28,h*0.20);c.fillText(f3,14,h*0.62);
+ const qtxt='數量 '+f4;fit(qtxt,w*0.5,h*0.19);
+ const qw=c.measureText(qtxt).width+28;
+ c.strokeRect(12,h*0.70,qw,h*0.24);c.fillText(qtxt,26,h*0.88);
+ c.textAlign='right';c.font=Math.round(h*0.11)+'px sans-serif';c.fillText('五寮尖山羊乳',w-14,h*0.88);
+}
+function f1v(){return document.getElementById('f1').value;}
+async function connectPrinter(){
+ try{
+  if(typeof niimbluelib==='undefined'){log('函式庫載入失敗，檢查網路後重新整理');return;}
+  if(!navigator.bluetooth){log('此瀏覽器不支援 Web Bluetooth，請用 Bluefy 開啟');return;}
+  const SVC='e7810a71-73ae-499d-8c15-faa9aef0c3f2';
+  let device=null;
+  const attempts=[
+   ['廣泛配對（全部裝置）',{acceptAllDevices:true,optionalServices:[SVC]}],
+   ['名稱前綴 B21/NIIMBOT',{filters:[{namePrefix:'B21'},{namePrefix:'NIIMBOT'},{namePrefix:'B1'}],optionalServices:[SVC]}],
+   ['服務 UUID 篩選',{filters:[{services:[SVC]}],optionalServices:[SVC]}]
+  ];
+  for(const [label,opts] of attempts){
+   try{log('嘗試'+label+'，請在清單選 B21…');device=await navigator.bluetooth.requestDevice(opts);break;}
+   catch(e){log(label+'失敗：'+e.name+' '+e.message);if(e.name==='NotFoundError'&&label.includes('廣泛'))log('清單沒選裝置或附近找不到，請確認 B21 開機且未被精臣 App 佔用');}
+  }
+  if(!device){log('三種配對都失敗，請截圖紀錄給我');return;}
+  log('已選裝置：'+(device.name||'(無名稱)')+' id='+device.id);
+  client=new niimbluelib.NiimbotBluetoothClient();
+  client.on('connect',()=>{document.getElementById('dot').classList.add('on');document.getElementById('printBtn').disabled=false;document.getElementById('diagBtn').disabled=false;
+    try{const info=client.getPrinterInfo();const meta=niimbluelib.getPrinterMetaById(info.modelId);
+    log('已連線 型號='+(meta?meta.model:'未知')+' modelId='+info.modelId+' 協定版='+info.protocolVersion+' 印字寬='+info.printheadWidth+' 硬體='+info.hardwareVersion+' 韌體='+info.softwareVersion+' 對照任務='+(meta?niimbluelib.findPrintTask(meta.model,info.protocolVersion):'未知'));
+    }catch(e){log('已連線（讀型號失敗：'+e.message+'）');}});
+  client.on('disconnect',()=>{log('已斷線');document.getElementById('dot').classList.remove('on');document.getElementById('printBtn').disabled=true;document.getElementById('diagBtn').disabled=true;});
+  client.on('packetsent',e=>log('>> ['+(niimbluelib.RequestCommandId[e.packet.command]||e.packet.command)+'] '+niimbluelib.Utils.bufToHex(e.packet.toBytes())));
+  client.on('packetreceived',e=>log('<< ['+(niimbluelib.ResponseCommandId[e.packet.command]||e.packet.command)+'] '+niimbluelib.Utils.bufToHex(e.packet.toBytes())));
+  client.on('printprogress',e=>log('列印進度 '+e.page+'/'+e.pagesTotal+' '+e.pagePrintProgress+'%'));
+  await client.connect({authorizedDevice:device});
+ }catch(e){log('連線失敗：'+e.name+' '+e.message);}
+}
+
+async function diagnose(){
+ if(!client){log('尚未連線');return;}
+ log('=== 機器診斷開始 v3.3（不含序號/MAC）===');
+ const show=(name,val)=>{try{log(name+': '+JSON.stringify(val));}catch(e){log(name+': '+String(val));}};
+ const call=async(name,fn)=>{try{show(name,await fn());}catch(e){log(name+' 失敗: '+e.message);}};
+ const info=client.getPrinterInfo();const meta=niimbluelib.getPrinterMetaById(info.modelId);
+ show('型號對照',{model:meta?meta.model:null,modelId:info.modelId,protocolVersion:info.protocolVersion,printheadWidth:info.printheadWidth,hardwareVersion:info.hardwareVersion,softwareVersion:info.softwareVersion,batteryPercents:info.batteryPercents,task:meta?niimbluelib.findPrintTask(meta.model,info.protocolVersion):null});
+ show('型號資料 meta',meta||null);
+ show('目前 RFID/紙卷 client.getRfidInfo',client.getRfidInfo());
+ await call('protocol.getPrinterModel',()=>client.protocol.getPrinterModel());
+ await call('protocol.getLabelType',()=>client.protocol.getLabelType());
+ await call('protocol.getBatteryChargeLevel',()=>client.protocol.getBatteryChargeLevel());
+ await call('protocol.getPrinterStatusData',()=>client.protocol.getPrinterStatusData());
+ await call('protocol.getPaperInfo',()=>client.protocol.getPaperInfo());
+ await call('protocol.rfidInfo',()=>client.protocol.rfidInfo());
+ await call('client.fetchHeartbeatData',()=>client.fetchHeartbeatData());
+ log('支援任務清單: '+JSON.stringify(niimbluelib.printTaskNames));
+ log('型號-任務對照: '+JSON.stringify(niimbluelib.modelPrintTasks));
+ log('=== 診斷結束，請按複製 Log 貼給我 ===');
+}
+async function printLabel(){
+ if(!client){log('尚未連線');return;}
+ const qty=Math.max(1,Number(document.getElementById('qty').value)||1);
+ const density=Number(document.getElementById('density').value);
+ const sel=document.getElementById('taskSel').value;const info=client.getPrinterInfo();const meta=niimbluelib.getPrinterMetaById(info.modelId);const autoTask=meta?niimbluelib.findPrintTask(meta.model,info.protocolVersion):null;const taskName=sel==='auto'?(autoTask||'B1'):sel;const labelType=Number(document.getElementById('labelType').value);
+ log('列印任務 '+taskName+'（自動對照 '+(autoTask||'未知')+'）標籤類型 '+labelType+' 份數 '+qty+' 畫布 '+document.getElementById('cv').width+'x'+document.getElementById('cv').height+' 印字寬 '+info.printheadWidth);
+ try{
+  const encoded=niimbluelib.ImageEncoder.encodeCanvas(document.getElementById('cv'),niimbluelib.PageColorType.SingleColor,'top');
+  const task=client.protocol.newPrintTask(taskName,{totalPages:qty,statusPollIntervalMs:100,statusTimeoutMs:8000,pageColor:niimbluelib.PageColorType.SingleColor,density,labelType});
+  await task.printInit();
+  await task.printPage(encoded,qty);
+  await task.waitForPageFinished();
+  await task.waitForFinished();
+  await task.printEnd();
+  log('列印完成');
+ }catch(e){log('列印失敗：'+e.message);}
+}
+draw();
+</script></body></html>
